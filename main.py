@@ -1,5 +1,7 @@
 import pygame
 import random
+import json
+import os
 
 pygame.init()
 pygame.mixer.init()
@@ -17,25 +19,50 @@ background = pygame.image.load("assets/background.png").convert()
 shoot_sound = pygame.mixer.Sound("assets/shoot.wav")
 hit_sound = pygame.mixer.Sound("assets/hit.wav")
 
-player = player_image.get_rect()
-player.centerx = WIDTH // 2
-player.bottom = HEIGHT - 20
-player_speed = 5
-
-bullets = []
-enemies = []
-
-score = 0
-lives = 3
 font = pygame.font.Font(None, 36)
+big_font = pygame.font.Font(None, 64)
 
-last_enemy = pygame.time.get_ticks()
-last_shot = 0
+if os.path.exists("highscore.json"):
+    with open("highscore.json", "r") as file:
+        high_score = json.load(file).get("high_score", 0)
+else:
+    high_score = 0
+
+
+def save_high_score():
+    with open("highscore.json", "w") as file:
+        json.dump({"high_score": high_score}, file)
+
+
+def reset_game():
+    global player, bullets, enemies, score, lives
+    global last_enemy, last_shot
+
+    player = player_image.get_rect()
+    player.centerx = WIDTH // 2
+    player.bottom = HEIGHT - 20
+
+    bullets = []
+    enemies = []
+    score = 0
+    lives = 3
+    last_enemy = pygame.time.get_ticks()
+    last_shot = 0
+
+
+def draw_text(text, text_font, color, center):
+    image = text_font.render(text, True, color)
+    screen.blit(image, image.get_rect(center=center))
+
+
+state = "menu"
+player_speed = 5
+reset_game()
 running = True
-game_over = False
 
 while running:
     clock.tick(60)
+    now = pygame.time.get_ticks()
 
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
@@ -43,20 +70,43 @@ while running:
 
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
-                running = False
+                if state == "playing":
+                    state = "paused"
+                elif state == "paused":
+                    state = "playing"
+                else:
+                    running = False
 
-            if game_over and event.key == pygame.K_r:
-                score = 0
-                lives = 3
-                bullets.clear()
-                enemies.clear()
-                player.centerx = WIDTH // 2
-                player.bottom = HEIGHT - 20
-                game_over = False
+            if state == "menu" and event.key == pygame.K_RETURN:
+                reset_game()
+                state = "playing"
+
+            if state == "paused" and event.key == pygame.K_RETURN:
+                state = "playing"
+
+            if state == "game_over" and event.key == pygame.K_r:
+                reset_game()
+                state = "playing"
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            mouse_pos = event.pos
+
+            if state == "menu":
+                if play_button.collidepoint(mouse_pos):
+                    reset_game()
+                    state = "playing"
+                elif exit_button.collidepoint(mouse_pos):
+                    running = False
+
+            elif state == "paused":
+                if resume_button.collidepoint(mouse_pos):
+                    state = "playing"
+                elif menu_button.collidepoint(mouse_pos):
+                    state = "menu"
 
     keys = pygame.key.get_pressed()
 
-    if not game_over:
+    if state == "playing":
         if keys[pygame.K_LEFT] or keys[pygame.K_a]:
             player.x -= player_speed
         if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
@@ -68,13 +118,15 @@ while running:
 
         player.clamp_ip(screen.get_rect())
 
-        now = pygame.time.get_ticks()
         if keys[pygame.K_SPACE] and now - last_shot > 300:
             bullets.append(pygame.Rect(player.centerx - 3, player.top, 6, 16))
             shoot_sound.play()
             last_shot = now
 
-        if now - last_enemy > 1000:
+        spawn_delay = max(350, 1000 - score * 15)
+        enemy_speed = min(7, 3 + score // 8)
+
+        if now - last_enemy > spawn_delay:
             x = random.randint(20, WIDTH - 50)
             enemies.append(enemy_image.get_rect(topleft=(x, -40)))
             last_enemy = now
@@ -85,9 +137,12 @@ while running:
                 bullets.remove(bullet)
 
         for enemy in enemies[:]:
-            enemy.y += 3
+            enemy.y += enemy_speed
             if enemy.top > HEIGHT:
                 enemies.remove(enemy)
+                lives -= 1
+                if lives <= 0:
+                    state = "game_over"
 
         for bullet in bullets[:]:
             for enemy in enemies[:]:
@@ -95,6 +150,9 @@ while running:
                     bullets.remove(bullet)
                     enemies.remove(enemy)
                     score += 1
+                    if score > high_score:
+                        high_score = score
+                        save_high_score()
                     break
 
         for enemy in enemies[:]:
@@ -103,29 +161,62 @@ while running:
                 lives -= 1
                 hit_sound.play()
                 if lives <= 0:
-                    game_over = True
+                    state = "game_over"
+                break
 
     screen.blit(background, (0, 0))
 
-    if not game_over:
-        screen.blit(player_image, player)
+    if state == "menu":
+        draw_text("SPACE SURVIVOR", big_font, (255, 255, 255), (WIDTH // 2, 180))
+        draw_text("Best score: " + str(high_score), font, (255, 220, 100),
+                  (WIDTH // 2, 250))
 
-    for bullet in bullets:
-        pygame.draw.rect(screen, (100, 235, 255), bullet)
+        play_button = pygame.Rect(WIDTH // 2 - 100, 310, 200, 50)
+        exit_button = pygame.Rect(WIDTH // 2 - 100, 380, 200, 50)
 
-    for enemy in enemies:
-        screen.blit(enemy_image, enemy)
+        pygame.draw.rect(screen, (45, 95, 145), play_button, border_radius=8)
+        pygame.draw.rect(screen, (90, 90, 90), exit_button, border_radius=8)
+        draw_text("PLAY", font, (255, 255, 255), play_button.center)
+        draw_text("EXIT", font, (255, 255, 255), exit_button.center)
+        draw_text("Press ENTER to play", font, (200, 200, 200),
+                  (WIDTH // 2, 480))
 
-    score_text = font.render("Score: " + str(score), True, (255, 255, 255))
-    lives_text = font.render("Lives: " + str(lives), True, (255, 255, 255))
-    screen.blit(score_text, (15, 15))
-    screen.blit(lives_text, (WIDTH - 115, 15))
+    elif state in ("playing", "paused", "game_over"):
+        if state != "game_over":
+            screen.blit(player_image, player)
 
-    if game_over:
-        title = font.render("GAME OVER", True, (255, 220, 100))
-        restart = font.render("Press R to restart", True, (255, 255, 255))
-        screen.blit(title, title.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 25)))
-        screen.blit(restart, restart.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 20)))
+        for bullet in bullets:
+            pygame.draw.rect(screen, (100, 235, 255), bullet)
+
+        for enemy in enemies:
+            screen.blit(enemy_image, enemy)
+
+        score_text = font.render("Score: " + str(score), True, (255, 255, 255))
+        lives_text = font.render("Lives: " + str(lives), True, (255, 255, 255))
+        best_text = font.render("Best: " + str(high_score), True, (255, 220, 100))
+        screen.blit(score_text, (15, 15))
+        screen.blit(lives_text, (WIDTH - 125, 15))
+        screen.blit(best_text, (15, 50))
+
+        if state == "paused":
+            draw_text("PAUSED", big_font, (255, 255, 255),
+                      (WIDTH // 2, HEIGHT // 2 - 50))
+            draw_text("ENTER or ESC - continue", font, (255, 255, 255),
+                      (WIDTH // 2, HEIGHT // 2 + 10))
+            draw_text("Click to return to menu", font, (200, 200, 200),
+                      (WIDTH // 2, HEIGHT // 2 + 50))
+            resume_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 - 5, 300, 45)
+            menu_button = pygame.Rect(WIDTH // 2 - 150, HEIGHT // 2 + 45, 300, 45)
+
+        if state == "game_over":
+            draw_text("GAME OVER", big_font, (255, 220, 100),
+                      (WIDTH // 2, HEIGHT // 2 - 40))
+            draw_text("Score: " + str(score), font, (255, 255, 255),
+                      (WIDTH // 2, HEIGHT // 2 + 10))
+            draw_text("Press R to play again", font, (255, 255, 255),
+                      (WIDTH // 2, HEIGHT // 2 + 55))
+            draw_text("Best score: " + str(high_score), font, (255, 220, 100),
+                      (WIDTH // 2, HEIGHT // 2 + 95))
 
     pygame.display.flip()
 
